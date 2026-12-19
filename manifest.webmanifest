@@ -1,0 +1,15 @@
+{
+  "name": "Mountain watch",
+  "short_name": "Mountains",
+  "description": "Summit forecasts for Northeast ranges: snow, cloud inversions and bluebird days.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#16242f",
+  "theme_color": "#16242f",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
