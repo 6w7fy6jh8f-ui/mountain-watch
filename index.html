@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mountain watch</title>
+<meta name="description" content="Summit forecasts for the Catskills, Shawangunks, Adirondacks, White and Green Mountains: snow, cloud inversions and bluebird days.">
+<meta name="theme-color" content="#16242f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mountains">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f161c);--ink:light-dark(#16202a,#e8eef2);--soft:light-dark(#5b6773,#9aa8b3);--line:light-dark(#dfe4e8,#24313b);--card:light-dark(#f3f5f7,#16212a);
+--snow:light-dark(#1f6fd1,#6aa9ff);--inv:light-dark(#c2417a,#ff8ab8);--blue:light-dark(#c98a00,#ffc93d);--link:light-dark(#1d5fa8,#8cc0ff);
+--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,-apple-system,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+a{color:var(--link)}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.band{padding:22px max(16px,var(--sr)) 6px max(16px,var(--sl))}
+.wrap{max-width:1100px;margin:0 auto}
+nav.tabs{position:sticky;top:0;z-index:5;background:#16242f;padding:calc(6px + env(safe-area-inset-top,0px)) max(12px,var(--sr)) 6px max(12px,var(--sl));display:flex;gap:4px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none}
+nav.tabs::-webkit-scrollbar{display:none}
+nav.tabs a{flex:none;color:#cfdbe4;text-decoration:none;font:600 16px Barlow,sans-serif;padding:0 14px;border-radius:8px;min-height:44px;display:flex;align-items:center;scroll-snap-align:start}
+nav.tabs a[aria-current=page]{background:#fff;color:#16242f}
+header{background:linear-gradient(#22394d,#3b5f78 70%,#7f9db0);color:#fff}
+header .wrap{padding:22px max(16px,var(--sr)) 0 max(16px,var(--sl));display:flex;flex-wrap:wrap;gap:14px 20px;align-items:end;justify-content:space-between}
+h1{font:700 clamp(34px,8vw,52px)/1.05 'Barlow Condensed',sans-serif;margin:0 0 4px}
+header p{margin:0;color:#d6e2ea;font-size:15px}
+.tally{display:flex;gap:8px;flex-wrap:wrap}
+.n{background:rgba(10,20,30,.45);border-radius:10px;padding:8px 12px;min-width:92px;font-size:13px;color:#d6e2ea}
+.n strong{display:block;font:700 30px/1 'Barlow Condensed',sans-serif;color:#fff}
+.n.snow strong{color:#9cc8ff}.n.inversion strong{color:#ffb0d0}.n.bluebird strong{color:#ffd66b}
+header svg{display:block;width:100%;height:clamp(70px,14vw,150px);margin-top:-6px}
+.status{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button{font:600 15px Barlow,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:#fff;color:#16242f;cursor:pointer}
+button:disabled{opacity:.6}
+h2{font:700 26px/1.1 'Barlow Condensed',sans-serif;margin:0 0 12px}
+h2 a{text-decoration:none;color:inherit}h2 a::after{content:" \203A";color:var(--link)}
+h3{font:600 20px/1.2 'Barlow Condensed',sans-serif;margin:20px 0 8px}
+.cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:10px}
+.cards li{background:var(--card);border-radius:10px;padding:12px 14px;border-left:5px solid var(--soft)}
+.cards li.snow{border-color:var(--snow)}.cards li.inversion{border-color:var(--inv)}.cards li.bluebird{border-color:var(--blue)}
+.cards time,.cards span{display:block;font-size:14px;color:var(--soft)}
+.cards strong{display:block;font-weight:600}
+.cards .k{font-weight:600;margin-bottom:2px}
+.picks strong{font:700 23px/1.1 'Barlow Condensed',sans-serif}
+.top{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.top li{display:grid;gap:2px}
+.top .bar{height:10px;background:var(--card);border-radius:5px;overflow:hidden}
+.top .bar i{display:block;height:100%;background:var(--blue)}
+.top span{font-size:14px;color:var(--soft)}
+.row{margin-bottom:18px}
+.row h3{margin:0 0 2px}.row .sub{font-size:13px;color:var(--soft);margin-bottom:6px}
+.strip{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px;scrollbar-width:thin}
+.day{flex:0 0 132px;scroll-snap-align:start;background:var(--card);border-radius:10px;padding:10px;font-size:13px;color:var(--soft)}
+.day.best{background:light-dark(#fff6dc,#2a2410)}
+.day .d{font:600 16px 'Barlow Condensed',sans-serif;color:var(--ink)}
+.day .t{font:600 22px/1.2 'Barlow Condensed',sans-serif;color:var(--ink)}.day .t i{font-style:normal;color:var(--soft);font-size:16px;margin-left:3px}
+.day .who{font-weight:600;color:var(--ink);font-size:14px;line-height:1.2;margin:4px 0}
+.sc{display:inline-block;margin-top:4px;font-weight:600;border-radius:6px;padding:0 6px;border:1px solid var(--line);color:var(--ink)}
+.sc.gE{background:var(--blue);color:#1b1400;border-color:transparent}.sc.gG{border-color:var(--blue)}
+.ev{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:1px 6px;margin:0 4px 4px 0;color:#fff}
+.ev.snow{background:var(--snow)}.ev.inversion{background:var(--inv)}.ev.bluebird{background:var(--blue);color:#1b1400}
+.ev.l1{opacity:.75}
+details.ex{margin-top:4px}details.ex summary{cursor:pointer;color:var(--link);min-height:28px}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;color:var(--soft);font-size:15px}
+.rules strong{color:var(--ink);display:block}
+.msg{background:var(--card);border-radius:10px;padding:14px;color:var(--soft)}
+footer{color:var(--soft);font-size:14px;padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+.panel{display:none}.panel.on{display:block}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<nav class="tabs" id="tabs" aria-label="Ranges"><a href="#all" data-tab="all" aria-current="page">All ranges</a></nav>
+<div id="panels">
+ <div class="panel on" data-tab="all">
+  <header><div class="wrap"><div><h1>Mountain watch</h1><p>Loading summit forecasts&hellip;</p></div></div></header>
+  <section class="band"><div class="wrap"><div class="msg">Fetching the 7-day forecast for 24 peaks.</div></div></section>
+ </div>
+</div>
+<footer class="band"><div class="wrap">Forecast data: Open-Meteo. Mountain weather changes fast; check the Mount Washington Observatory and NWS higher-summits forecasts before committing.</div></footer>
+<script src="app.js"></script>
+</body>
+</html>
