@@ -1,6 +1,6 @@
 // Offline support: keeps the app's own files so it opens without signal at the trailhead.
 // Forecast data is cached by the app itself (localStorage), not here.
-const CACHE = 'mountain-watch-v1';
+const CACHE = 'mountain-watch-v2';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
