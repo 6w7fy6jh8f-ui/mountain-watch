@@ -11,39 +11,43 @@ const CFG = {
   invHours: [5, 6, 7, 8, 9, 10],
 };
 const LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700];
+// Independent weather models. The first supplies temperatures (it beat the blend against
+// Mount Washington observations); snow, cloud and wind use the median of all of them.
+const MODELS = ['gfs_seamless', 'ecmwf_ifs025', 'icon_seamless', 'gem_seamless'];
+const WIND_LEVELS = [1000, 925, 850, 700];   // the levels ECMWF offers; others are interpolated
 const KINDS = { snow: 'Snow', inversion: 'Cloud inversion', bluebird: 'Bluebird day' };
 
 // valley: pressure level just above the valley floors. First peak = headline peak on the overview.
 const REGIONS = [
   { id: 'catskills', name: 'Catskills', valley: 975, peaks: [
     ['Slide Mountain', 41.9987, -74.3860, 1274], ['Hunter Mountain', 42.1776, -74.2304, 1231],
-    ['Blackhead', 42.2682, -74.1147, 1215], ['Wittenberg', 41.9645, -74.3307, 1180],
-    ['Overlook Mountain', 42.0710, -74.1236, 960]] },
+    ['Blackhead', 42.2677, -74.1046, 1201], ['Wittenberg', 42.0082, -74.3474, 1153],
+    ['Overlook Mountain', 42.0851, -74.0932, 956]] },
   { id: 'gunks', name: 'Shawangunks', valley: 1000, peaks: [
-    ["Sam's Point", 41.6698, -74.3610, 694], ['Castle Point (Minnewaska)', 41.7176, -74.2305, 670],
-    ['Skytop (Mohonk)', 41.7720, -74.1563, 466], ['The Trapps', 41.7353, -74.1853, 400]] },
+    ["Sam's Point", 41.6699, -74.3576, 682], ['Castle Point (Minnewaska)', 41.7027, -74.2736, 664],
+    ['Skytop (Mohonk)', 41.7628, -74.1558, 466], ['The Trapps', 41.7447, -74.1791, 400]] },
   { id: 'adk', name: 'Adirondacks', valley: 950, peaks: [
     ['Mount Marcy', 44.1128, -73.9237, 1629], ['Algonquin Peak', 44.1436, -73.9867, 1559],
     ['Whiteface Mountain', 44.3659, -73.9026, 1483], ['Giant Mountain', 44.1612, -73.7203, 1410],
     ['Cascade Mountain', 44.2186, -73.8604, 1251]] },
   { id: 'whites', name: 'White Mountains', valley: 975, peaks: [
-    ['Mount Washington', 44.2706, -71.3033, 1917], ['Mount Adams', 44.3206, -71.2912, 1760],
+    ['Mount Washington', 44.2706, -71.3033, 1917, 1.36] /* wind factor fitted to 330 days of summit observations */, ['Mount Adams', 44.3206, -71.2912, 1760],
     ['Mount Lafayette', 44.1608, -71.6444, 1600], ['Mount Moosilauke', 44.0245, -71.8312, 1464],
     ['Mount Chocorua', 43.9542, -71.2733, 1066]] },
   { id: 'greens', name: 'Green Mountains', valley: 975, peaks: [
     ['Mount Mansfield', 44.5437, -72.8143, 1339], ['Killington Peak', 43.6045, -72.8201, 1293],
-    ["Camel's Hump", 44.3195, -72.8862, 1244], ['Mount Abraham', 44.1203, -72.9362, 1235],
+    ["Camel's Hump", 44.3195, -72.8862, 1244], ['Mount Abraham', 44.1204, -72.9362, 1223],
     ['Jay Peak', 44.9240, -72.5254, 1177]] },
 ];
 const levelFor = m => { const p = 1013.25 * Math.exp(-m / 8400); return LEVELS.reduce((a, b) => Math.abs(b - p) < Math.abs(a - p) ? b : a); };
-for (const r of REGIONS) r.peaks = r.peaks.map(([name, lat, lon, m]) => ({ name, lat, lon, m, ft: Math.round(m * 3.281), hpa: levelFor(m) }));
+for (const r of REGIONS) r.peaks = r.peaks.map(([name, lat, lon, m, factor = 1]) => ({ name, lat, lon, m, factor, ft: Math.round(m * 3.281), hpa: levelFor(m) }));
 const PEAKS = REGIONS.flatMap(r => r.peaks);
 
 // ---------------------------------------------------------------- helpers
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
 const fmt = (x, u = '') => x == null ? '-' : Math.round(x) + u;
-const sgn = x => (x >= 0 ? '+' : '') + Math.round(x);
+const sgn = x => { const n = Math.round(x) || 0; return (n >= 0 ? '+' : '') + n; };
 const pad = n => String(n).padStart(2, '0');
 const localISO = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -55,20 +59,27 @@ const scoreTag = s => s == null ? '' : `<span class="sc g${grade(s)[0]}">${grade
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 // ---------------------------------------------------------------- fetch
-async function fetchForecast() {
-  const levels = [...new Set([...REGIONS.map(r => r.valley), ...PEAKS.map(p => p.hpa)])];
-  const hourly = ['temperature_2m', 'apparent_temperature', 'cloud_cover', 'precipitation_probability'];
-  for (const lv of levels) hourly.push(`temperature_${lv}hPa`, `relative_humidity_${lv}hPa`, `cloud_cover_${lv}hPa`, `wind_speed_${lv}hPa`);
+async function fetchRegion(r) {
+  const uniq = xs => [...new Set(xs)], summits = r.peaks.map(p => p.hpa);
+  const hourly = ['apparent_temperature', 'cloud_cover', 'precipitation_probability'];
+  for (const lv of uniq([...summits, r.valley, ...(r.valley === 975 ? [950] : [])]))
+    hourly.push(`temperature_${lv}hPa`, `relative_humidity_${lv}hPa`, `cloud_cover_${lv}hPa`);
+  for (const lv of uniq([...summits, ...WIND_LEVELS])) hourly.push(`wind_speed_${lv}hPa`);
   const q = new URLSearchParams({
-    latitude: PEAKS.map(p => p.lat).join(','), longitude: PEAKS.map(p => p.lon).join(','),
-    elevation: PEAKS.map(p => p.m).join(','), hourly: hourly.join(','),
-    daily: 'snowfall_sum,temperature_2m_max,temperature_2m_min', timezone: 'America/New_York',
+    latitude: r.peaks.map(p => p.lat).join(','), longitude: r.peaks.map(p => p.lon).join(','),
+    elevation: r.peaks.map(p => p.m).join(','), hourly: hourly.join(','),
+    daily: 'snowfall_sum,temperature_2m_max,temperature_2m_min', models: MODELS.join(','), timezone: 'America/New_York',
     forecast_days: CFG.days, temperature_unit: 'fahrenheit', wind_speed_unit: 'mph', precipitation_unit: 'inch',
   });
   const res = await fetch('https://api.open-meteo.com/v1/forecast?' + q);
   if (!res.ok) throw new Error('Forecast service answered ' + res.status);
   const data = await res.json();
   return Array.isArray(data) ? data : [data];
+}
+// Returns finished day summaries per peak: far smaller to keep offline than the raw hourly data.
+async function fetchForecast() {
+  const raw = await Promise.all(REGIONS.map(fetchRegion));
+  return REGIONS.map((r, i) => r.peaks.map((p, j) => analyze(r, p, raw[i][j])));
 }
 
 // ---------------------------------------------------------------- analysis
@@ -80,45 +91,90 @@ function score(d) {
   return Math.max(0, Math.min(100, Math.round(s)));
 }
 
+const median = xs => {
+  const a = xs.filter(x => x != null).sort((x, y) => x - y), n = a.length;
+  return !n ? null : n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+};
+
+// Wind at a pressure level, interpolated when the model does not publish that level.
+function windAt(h, model, level, k) {
+  const at = lv => h[`wind_speed_${lv}hPa_${model}`]?.[k];
+  if (at(level) != null) return at(level);
+  const below = Math.min(...WIND_LEVELS.filter(l => l > level)), above = Math.max(...WIND_LEVELS.filter(l => l < level));
+  if (at(below) == null || at(above) == null) return null;
+  return at(below) + (at(above) - at(below)) * (below - level) / (below - above);
+}
+
+// null = model lacks the data; level 0 = no undercast.
+function modelInversion(h, model, valley, s, hours) {
+  let best = { level: 0, dT: 0, hour: null }, seen = false;
+  for (const { k, hour } of hours) for (const v of valley === 975 ? [975, 950] : [valley]) {
+    if (s >= v) continue;
+    const row = [['temperature', v], ['temperature', s], ['relative_humidity', v], ['cloud_cover', v], ['relative_humidity', s], ['cloud_cover', s]]
+      .map(([n, lv]) => h[`${n}_${lv}hPa_${model}`]?.[k]);
+    if (row.some(x => x == null)) continue;
+    seen = true;
+    const [tv, ts, rhv, ccv, rhs, ccs] = row;
+    const dT = ts - tv;   // normally ~10-18F colder up top; >= 0 means inversion
+    const ok = (rhv >= 90 || ccv >= 60) && ccs <= 30 && rhs <= 75;
+    const level = ok ? (dT >= 0 ? 2 : dT >= -3 ? 1 : 0) : 0;
+    if (level && (level > best.level || (level === best.level && dT > best.dT))) best = { level, dT, hour };
+    break;   // use the lowest valley level this model has
+  }
+  return seen ? best : null;
+}
+
 function analyze(region, peak, data) {
-  const h = data.hourly, dd = data.daily, v = region.valley, s = peak.hpa;
+  const h = data.hourly, dd = data.daily, s = peak.hpa, days = [];
   const times = h.time.map(t => ({ day: t.slice(0, 10), hour: +t.slice(11, 13) }));
-  return dd.time.map((day, i) => {
-    const idx = times.map((t, k) => t.day === day ? k : -1).filter(k => k >= 0);
-    const vals = (name, from = 0, to = 23) => idx.filter(k => times[k].hour >= from && times[k].hour <= to)
-      .map(k => h[name]?.[k]).filter(x => x != null);
-    const snow = dd.snowfall_sum[i] || 0;
-    const winds = vals(`wind_speed_${s}hPa`, 9, 16), precs = vals('precipitation_probability', 9, 16), feels = vals('apparent_temperature', 9, 16);
-    const d = {
-      date: day, snow, hi: dd.temperature_2m_max[i], lo: dd.temperature_2m_min[i],
-      snowPrev2: [i - 2, i - 1].filter(j => j >= 0).reduce((a, j) => a + (dd.snowfall_sum[j] || 0), 0),
-      cloud: mean(vals('cloud_cover', 9, 16)), wind: winds.length ? Math.max(...winds) : null,
-      precip: precs.length ? Math.max(...precs) : null, feels: feels.length ? Math.min(...feels) : null, events: [],
-    };
-    if (snow >= CFG.snow) d.events.push({ kind: 'snow', level: snow >= CFG.bigSnow ? 2 : 1, value: snow,
-      text: `${snow.toFixed(1)}" of snow at summit elevation` });
+  dd.time.forEach((date, i) => {
+    const idx = times.map((t, k) => ({ k, hour: t.hour, day: t.day })).filter(t => t.day === date);
+    const noon = idx.filter(t => t.hour >= 9 && t.hour <= 16).map(t => t.k), early = idx.filter(t => CFG.invHours.includes(t.hour));
+    const runs = MODELS.map(m => {
+      const vals = v => noon.map(k => h[`${v}_${m}`]?.[k]).filter(x => x != null);
+      const daily = v => dd[`${v}_${m}`]?.[i] ?? null;
+      const winds = noon.map(k => windAt(h, m, s, k)).filter(x => x != null).map(x => x * peak.factor);
+      const feels = vals('apparent_temperature'), prec = vals('precipitation_probability'), inv = modelInversion(h, m, region.valley, s, early);
+      const run = {
+        snow: daily('snowfall_sum'), hi: daily('temperature_2m_max'), lo: daily('temperature_2m_min'),
+        feels: feels.length ? Math.min(...feels) : null, cloud: mean(vals('cloud_cover')),
+        wind: winds.length ? Math.max(...winds) : null, precip: prec.length ? Math.max(...prec) : null,
+        inv, events: inv?.level ? [{ kind: 'inversion', level: inv.level }] : [],
+      };
+      run.score = score(run);
+      return run;
+    });
+    const first = key => runs.map(r => r[key]).find(x => x != null) ?? null, med = key => median(runs.map(r => r[key]));
+    const d = { date, events: [], hi: first('hi'), lo: first('lo'), feels: first('feels'), cloud: med('cloud'), wind: med('wind'),
+      precip: med('precip'), snow: med('snow') || 0, snowPrev2: days.slice(-2).reduce((a, x) => a + x.snow, 0) };
 
-    let best = null;
-    if (s < v) for (const k of idx) {
-      if (!CFG.invHours.includes(times[k].hour)) continue;
-      const row = [`temperature_${v}hPa`, `temperature_${s}hPa`, `relative_humidity_${v}hPa`, `cloud_cover_${v}hPa`,
-        `relative_humidity_${s}hPa`, `cloud_cover_${s}hPa`].map(n => h[n]?.[k]);
-      if (row.some(x => x == null)) continue;
-      const [tv, ts, rhv, ccv, rhs, ccs] = row;
-      const dT = ts - tv;   // normally ~10-18F colder up top; >= 0 means inversion
-      const ok = (rhv >= 90 || ccv >= 60) && ccs <= 30 && rhs <= 75;
-      const level = ok ? (dT >= 0 ? 2 : dT >= -3 ? 1 : 0) : 0;
-      if (level && (!best || level > best.level || (level === best.level && dT > best.dT))) best = { level, dT, hour: times[k].hour, rhv, rhs };
+    // snow: at least half the models reach the threshold
+    const sn = runs.map(r => r.snow).filter(x => x != null), yes = sn.filter(x => x >= CFG.snow).length;
+    if (yes && yes * 2 >= sn.length) d.events.push({ kind: 'snow', level: d.snow >= CFG.bigSnow ? 2 : 1, value: d.snow,
+      text: `About ${d.snow.toFixed(1)}" of snow at summit elevation (models range ${Math.min(...sn).toFixed(1)} to ${Math.max(...sn).toFixed(1)}"; ${yes} of ${sn.length} agree)` });
+
+    // cloud inversion: likely needs two thirds of two or more models
+    const inv = runs.map(r => r.inv).filter(Boolean), hits = inv.filter(x => x.level);
+    if (hits.length && hits.length * 2 >= inv.length) {
+      const b = hits.reduce((a, x) => x.level > a.level || (x.level === a.level && x.dT > a.dT) ? x : a);
+      const level = inv.length >= 2 && hits.length * 3 >= inv.length * 2 && b.level === 2 ? 2 : 1;
+      d.events.push({ kind: 'inversion', level, value: b.dT,
+        text: `Undercast ${level === 2 ? 'likely' : 'possible'} around ${hr12(b.hour)}: ${hits.length} of ${inv.length} models agree, summit air up to ${sgn(b.dT)}°F vs valley` });
     }
-    if (best) d.events.push({ kind: 'inversion', level: best.level, value: best.dT,
-      text: `Undercast ${best.level === 2 ? 'likely' : 'possible'} around ${hr12(best.hour)}: summit air ${sgn(best.dT)}°F vs valley, valley RH ${Math.round(best.rhv)}%, summit RH ${Math.round(best.rhs)}%` });
 
-    if (d.cloud != null && d.wind != null && d.precip != null && d.cloud <= CFG.cloud && d.wind <= CFG.wind && d.precip <= CFG.precip)
-      d.events.push({ kind: 'bluebird', level: d.wind <= CFG.wind * 0.6 && d.cloud <= 10 ? 2 : 1, value: -d.wind,
-        text: `${Math.round(d.cloud)}% cloud, summit wind to ${Math.round(d.wind)} mph, ${Math.round(d.hi)}°F high` });
+    // bluebird: at least half the models clear, calm and dry
+    const full = runs.filter(r => r.cloud != null && r.wind != null && r.precip != null);
+    const good = full.filter(r => r.cloud <= CFG.cloud && r.wind <= CFG.wind && r.precip <= CFG.precip);
+    if (good.length && good.length * 2 >= full.length) d.events.push({ kind: 'bluebird', value: -d.wind,
+      level: good.length * 4 >= full.length * 3 && d.wind <= CFG.wind * 0.6 && d.cloud <= 10 ? 2 : 1,
+      text: `${Math.round(d.cloud)}% cloud, summit wind to ${Math.round(d.wind)} mph, ${fmt(d.hi, '°F')} high (${good.length} of ${full.length} models agree)` });
+
     d.score = score(d);
-    return d;
+    const sc = runs.map(r => r.score).filter(x => x != null), spread = sc.length > 1 ? Math.max(...sc) - Math.min(...sc) : null;
+    d.agree = spread == null ? '' : spread <= 20 ? 'agree' : spread <= 40 ? 'differ some' : 'disagree';
+    days.push(d);
   });
+  return days;
 }
 
 function summary(region) {
@@ -140,7 +196,7 @@ function picks(entries) {
   if (scored.length) {
     const { r, p, d } = max(scored, e => e.d.score);
     cards.push({ kind: 'bluebird', title: 'Best overall outing', r, p, d,
-      text: `${grade(d.score)} (${d.score}/100): ${fmt(d.cloud, '%')} cloud, wind to ${fmt(d.wind, ' mph')}, feels like ${fmt(d.feels, '°F')} midday` });
+      text: `${grade(d.score)} (${d.score}/100): ${fmt(d.cloud, '%')} cloud, wind to ${fmt(d.wind, ' mph')}, feels like ${fmt(d.feels, '°F')} midday${d.agree ? `. Models ${d.agree}` : ''}` });
   }
   const inv = entries.flatMap(e => e.d.events.filter(x => x.kind === 'inversion').map(ev => ({ ...e, ev })));
   if (inv.length) {
@@ -186,7 +242,7 @@ function dayTile(d, withScore = true) {
   const ex = d.events.length ? `<details class="ex"><summary>Details</summary>${d.events.map(e => `<div>${esc(e.text)}</div>`).join('')}</details>` : '';
   return `<div class="day"><div class="d">${esc(dlabel(d.date))}</div>${badges(d)}
     <div class="t">${fmt(d.hi, '°')}<i>/ ${fmt(d.lo, '°')}</i></div>
-    <div>Wind ${fmt(d.wind, ' mph')}</div><div>Cloud ${fmt(d.cloud, '%')}</div>${snow}${withScore ? scoreTag(d.score) : ''}${ex}</div>`;
+    <div>Wind ${fmt(d.wind, ' mph')}</div><div>Cloud ${fmt(d.cloud, '%')}</div>${snow}${withScore ? scoreTag(d.score) + (d.agree ? `<div>Models ${d.agree}</div>` : '') : ''}${ex}</div>`;
 }
 
 function pickCards(cards, link) {
@@ -205,6 +261,7 @@ const RULES = `<section class="band"><div class="wrap"><h2>How it decides</h2><d
 <div><strong>Cloud inversion</strong>Between 5 and 10am: valley-level air saturated or cloudy, summit-level air dry and clear, and summit air as warm as the valley (likely) or within 3°F (possible).</div>
 <div><strong>Bluebird day</strong>9am to 4pm: cloud at or under ${CFG.cloud}%, summit wind at or under ${CFG.wind} mph, rain/snow chance at or under ${CFG.precip}%.</div>
 <div><strong>Condition score</strong>0 to 100 for 9am to 4pm: loses points for cloud, summit wind over 12 mph, precipitation chance and wind chill below 5°F; gains points for a forecast undercast. 80+ excellent, 60+ good, 40+ fair.</div>
+<div><strong>Model agreement</strong>Compares GFS, ECMWF, ICON and GEM. Snow and bluebird tags need at least half of them; an undercast is only likely when two thirds agree. Two or three models have the data for most inversions.</div>
 </div><p class="sub">Temps are at summit elevation. Wind is free-air wind at summit height. A "!" tag is a strong signal.</p></div></section>`;
 
 function header(title, lead, evs) {
@@ -274,10 +331,10 @@ function show(scroll = true) {
 }
 
 // ---------------------------------------------------------------- load
-const KEY = 'mountain-watch-forecast-v1';
+const KEY = 'mountain-watch-forecast-v2';
+try { localStorage.removeItem('mountain-watch-forecast-v1'); } catch {}
 function apply(raw, fetchedAt, stale) {
-  PEAKS.forEach((p, i) => p.raw = raw[i]);
-  for (const r of REGIONS) for (const p of r.peaks) p.days = analyze(r, p, p.raw);
+  REGIONS.forEach((r, i) => r.peaks.forEach((p, j) => { p.days = raw[i][j]; }));
   renderAll(fetchedAt, stale);
 }
 function showError(msg) {
