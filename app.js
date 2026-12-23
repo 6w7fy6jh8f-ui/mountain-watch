@@ -64,16 +64,23 @@ async function fetchRegion(r) {
   const hourly = ['apparent_temperature', 'cloud_cover', 'precipitation_probability'];
   for (const lv of uniq([...summits, r.valley, ...(r.valley === 975 ? [950] : [])]))
     hourly.push(`temperature_${lv}hPa`, `relative_humidity_${lv}hPa`, `cloud_cover_${lv}hPa`);
-  for (const lv of uniq([...summits, ...WIND_LEVELS])) hourly.push(`wind_speed_${lv}hPa`);
+  // ECMWF skips some levels: also ask for the two it has on either side
+  const around = l => WIND_LEVELS.includes(l) ? [] : [Math.min(...WIND_LEVELS.filter(x => x > l)), Math.max(...WIND_LEVELS.filter(x => x < l))];
+  for (const lv of uniq([...summits, ...summits.flatMap(around)])) hourly.push(`wind_speed_${lv}hPa`);
   const q = new URLSearchParams({
     latitude: r.peaks.map(p => p.lat).join(','), longitude: r.peaks.map(p => p.lon).join(','),
     elevation: r.peaks.map(p => p.m).join(','), hourly: hourly.join(','),
     daily: 'snowfall_sum,temperature_2m_max,temperature_2m_min', models: MODELS.join(','), timezone: 'America/New_York',
     forecast_days: CFG.days, temperature_unit: 'fahrenheit', wind_speed_unit: 'mph', precipitation_unit: 'inch',
   });
-  const res = await fetch('https://api.open-meteo.com/v1/forecast?' + q);
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 25e3);   // never hang on a dead connection
+  let res, data;
+  try {
+    res = await fetch('https://api.open-meteo.com/v1/forecast?' + q, { signal: stop.signal });
+    if (res.ok) data = await res.json();
+  } finally { clearTimeout(timer); }
+  if (res.status === 429) throw Object.assign(new Error('busy'), { busy: true });
   if (!res.ok) throw new Error('Forecast service answered ' + res.status);
-  const data = await res.json();
   return Array.isArray(data) ? data : [data];
 }
 // Returns finished day summaries per peak: far smaller to keep offline than the raw hourly data.
@@ -277,7 +284,7 @@ function renderAll(fetchedAt, stale) {
   const upcoming = REGIONS.flatMap(r => r.summary.filter(d => d.date >= today).flatMap(d => d.events.map(e => ({ r, d, e }))))
     .sort((a, b) => a.d.date.localeCompare(b.d.date) || b.e.level - a.e.level);
   const when = new Date(fetchedAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-  const upd = `${stale ? 'Offline, showing forecast from' : 'Updated'} ${esc(when)} · <a href="#" class="refresh" style="color:#fff">Refresh</a>`;
+  const upd = `${stale ? esc(stale) + ', showing forecast from' : 'Updated'} ${esc(when)} · <a href="#" class="refresh" style="color:#fff">Refresh</a>`;
 
   const alerts = upcoming.length ? upcoming.map(({ r, d, e }) => `<li class="${e.kind}"><time>${esc(dlabel(d.date))}</time>
       <strong>${esc(KINDS[e.kind])}${e.level === 2 ? ' (strong)' : ''} · <a href="#${r.id}">${esc(r.name)}</a></strong><span>${esc(e.text)}</span></li>`).join('')
@@ -342,25 +349,31 @@ function showError(msg) {
     <section class="band"><div class="wrap"><div class="msg">${esc(msg)} <a href="#" class="refresh">Try again</a></div></div></section></div>`;
 }
 
-let loading = false;
-async function load() {
+// The free forecast service limits requests per minute, so recent forecasts are reused.
+const FRESH = 20 * 60e3, MIN_GAP = 3 * 60e3;
+let loading = false, retry = null;
+async function load(manual = false) {
   if (loading) return;
   loading = true;
   let cached = null;
   try { cached = JSON.parse(localStorage.getItem(KEY)); } catch {}
-  if (cached && !document.querySelector('.panel[data-tab="adk"]')) apply(cached.raw, cached.at, true);
+  const age = cached ? Date.now() - cached.at : Infinity;
   try {
+    if (age < (manual ? MIN_GAP : FRESH)) { apply(cached.raw, cached.at, ''); return; }
+    if (cached) apply(cached.raw, cached.at, 'Updating');
     const raw = await fetchForecast(), at = Date.now();
     try { localStorage.setItem(KEY, JSON.stringify({ raw, at })); } catch {}
-    apply(raw, at, false);
+    apply(raw, at, '');
   } catch (err) {
-    if (cached) apply(cached.raw, cached.at, true);
-    else showError(`Couldn't load the forecast (${err.message}). Check your connection.`);
+    if (err.busy) { clearTimeout(retry); retry = setTimeout(() => load(), 65e3); }
+    if (cached) apply(cached.raw, cached.at, err.busy ? 'Forecast service busy' : 'Offline');
+    else showError(err.busy ? 'The forecast service is busy. Trying again in about a minute.'
+      : `Couldn't load the forecast (${err.message}). Check your connection.`);
   } finally { loading = false; }
 }
 
 addEventListener('hashchange', () => show());
-addEventListener('click', e => { if (e.target.closest('.refresh')) { e.preventDefault(); load(); } });
+addEventListener('click', e => { if (e.target.closest('.refresh')) { e.preventDefault(); load(true); } });
 // refresh when the app comes back to the foreground after 30+ minutes
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
